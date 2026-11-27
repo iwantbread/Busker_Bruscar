@@ -1,0 +1,147 @@
+
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <WiFi.h>
+#include <WiFiClient.h>
+#include <WebServer.h>
+#include <ESPmDNS.h>
+#include "homepage.h"
+#include "secrets.h"
+
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+#define OLED_RESET -1
+
+const int soundPin = 3;
+
+const int lowThreshold = 80;
+const int highThreshold = 250;
+
+String soundStatus = "Low";
+
+WebServer server(80);
+
+int soundRange = 0;
+int soundTotal = 0;
+int sampleCount = 0;
+
+Adafruit_SSD1306 display(
+    SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET
+);
+
+void handleRoot() {
+    String message = homePagePart1 + String(soundRange) + homePagePart2;
+
+    server.send(200, "text/html", message);
+}
+
+void handleNotFound() {
+    server.send(404, "text/plain", "Page not found");
+}
+
+void setup() {
+    Serial.begin(115200);
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(ssid, password);
+
+    Serial.println("Connecting to WiFi...");
+
+    while (WiFi.status() != WL_CONNECTED) {
+        delay(500);
+        Serial.print(".");
+    }
+
+    Serial.println();
+    Serial.print("Connected! IP address: ");
+    Serial.println(WiFi.localIP());
+    analogReadResolution(12);
+
+    // OLED connections
+    Wire.begin(4, 5);  // SDA = GPIO4, SCL = GPIO5
+
+    if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
+        Serial.println("OLED initialization failed");
+        while (true) {
+            delay(100);
+        }
+    }
+
+    display.clearDisplay();
+    display.setTextSize(1);
+    display.setTextColor(SSD1306_WHITE);
+    display.setCursor(0, 0);
+    display.println("BUSKER BRUSCAR");
+    display.println("Starting...");
+    display.display();
+
+    delay(1000);
+
+    server.on("/", handleRoot);
+    server.onNotFound(handleNotFound);
+
+    server.begin();
+    Serial.println("HTTP server started");
+}
+
+void loop() {
+    server.handleClient();
+
+    int minimum = 4095;
+    int maximum = 0;
+
+    unsigned long start = millis();
+
+    // Sample sound for 100 milliseconds
+    while (millis() - start < 100) {
+        int reading = analogRead(soundPin);
+
+        if (reading < minimum) {
+            minimum = reading;
+        }
+
+        if (reading > maximum) {
+            maximum = reading;
+        }
+    }
+
+    soundTotal += maximum - minimum;
+    sampleCount++;
+
+    if (sampleCount >= 10) {
+        soundRange = soundTotal / sampleCount;
+        if (soundRange >= highThreshold) {
+            soundStatus = "High";
+        }
+        else if (soundRange >= lowThreshold) {
+            soundStatus = "Moderate";
+        }
+        else {
+            soundStatus = "Low";
+        }
+
+        soundTotal = 0;
+        sampleCount = 0;
+    }
+
+    // Serial Monitor
+    Serial.print("Sound: ");
+    Serial.println(soundRange);
+
+    // OLED display
+    display.clearDisplay();
+    display.setTextSize(1);
+    display.setCursor(0, 0);
+
+    display.println("BUSKER BRUSCAR");
+    display.println("----------------");
+    display.println();
+    display.print("Sound Level: ");
+    display.println(soundRange);
+
+    display.println();
+    display.print("Status: ");
+    display.println(soundStatus);
+
+    display.display();
+}
