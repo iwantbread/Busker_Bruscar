@@ -2,6 +2,7 @@
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
+#include <Adafruit_PN532.h>
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <WebServer.h>
@@ -12,6 +13,8 @@
 #define SCREEN_WIDTH 128
 #define SCREEN_HEIGHT 64
 #define OLED_RESET -1
+#define PN532_IRQ 6
+#define PN532_RESET -1
 
 const int soundPin = 3;
 
@@ -22,6 +25,13 @@ String soundStatus = "Low";
 
 WebServer server(80);
 
+Adafruit_PN532 nfc(PN532_IRQ, PN532_RESET);
+
+bool cardDetected = false;
+
+unsigned long lastCardTime = 0;
+bool showThankYou = false;
+
 int soundRange = 0;
 int soundTotal = 0;
 int sampleCount = 0;
@@ -31,9 +41,13 @@ Adafruit_SSD1306 display(
 );
 
 void handleRoot() {
-    String message = homePagePart1 + String(soundRange) + homePagePart2;
+    String message = homePagePart1 + homePagePart2;
 
     server.send(200, "text/html", message);
+}
+
+void handleStatus() {
+    server.send(200, "text/plain", soundStatus);
 }
 
 void handleNotFound() {
@@ -43,22 +57,45 @@ void handleNotFound() {
 void setup() {
     Serial.begin(115200);
     WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
     WiFi.begin(ssid, password);
 
     Serial.println("Connecting to WiFi...");
 
-    while (WiFi.status() != WL_CONNECTED) {
+    unsigned long wifiStart = millis();
+
+    while (WiFi.status() != WL_CONNECTED &&
+       millis() - wifiStart < 10000) {
+
         delay(500);
         Serial.print(".");
     }
 
-    Serial.println();
-    Serial.print("Connected! IP address: ");
-    Serial.println(WiFi.localIP());
+    if (WiFi.status() == WL_CONNECTED) {
+        Serial.println();
+        Serial.println("WiFi connected!");
+        Serial.print("IP address: ");
+        Serial.println(WiFi.localIP());
+    }
+    else {
+        Serial.println();
+        Serial.println("WiFi unavailable - Offline mode");
+    }
+
     analogReadResolution(12);
 
     // OLED connections
     Wire.begin(4, 5);  // SDA = GPIO4, SCL = GPIO5
+
+    nfc.begin();
+
+    if (!nfc.getFirmwareVersion()) {
+        Serial.println("PN532 not found!");
+    }
+    else {
+        nfc.SAMConfig();
+        Serial.println("PN532 initialized!");
+    }
 
     if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
         Serial.println("OLED initialization failed");
@@ -78,6 +115,7 @@ void setup() {
     delay(1000);
 
     server.on("/", handleRoot);
+    server.on("/status", handleStatus);
     server.onNotFound(handleNotFound);
 
     server.begin();
@@ -86,6 +124,26 @@ void setup() {
 
 void loop() {
     server.handleClient();
+
+    uint8_t uid[7];
+    uint8_t uidLength;
+
+    cardDetected = nfc.readPassiveTargetID(
+        PN532_MIFARE_ISO14443A,
+        uid,
+        &uidLength,
+        50
+    );
+
+    if (cardDetected) {
+        Serial.println("Card detected!");
+        lastCardTime = millis();
+        showThankYou = true;
+    }
+
+    if (showThankYou && millis() - lastCardTime >= 3000) {
+        showThankYou = false;
+    }
 
     int minimum = 4095;
     int maximum = 0;
@@ -142,6 +200,21 @@ void loop() {
     display.println();
     display.print("Status: ");
     display.println(soundStatus);
+
+    display.setTextSize(1);
+    display.setCursor(0, 56);
+
+    if (showThankYou) {
+        display.print("THANK YOU!");
+    }
+    else {
+        if (WiFi.status() == WL_CONNECTED) {
+            display.print(WiFi.localIP());
+        }
+        else {
+            display.print("WiFi: Offline");
+        }
+    }
 
     display.display();
 }
