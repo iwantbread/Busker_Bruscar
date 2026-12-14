@@ -6,9 +6,10 @@
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <WebServer.h>
-#include <ESPmDNS.h>
+//#include <ESPmDNS.h>
 #include "homepage.h"
 #include "secrets.h"
+#include <ThingSpeak.h>
 
 #define SCREEN_WIDTH 128
 #define SCREEN_HEIGHT 64
@@ -24,6 +25,10 @@ const int highThreshold = 250;
 String soundStatus = "Low";
 
 WebServer server(80);
+WiFiClient client;
+
+unsigned long lastThingSpeakUpdate = 0;
+const unsigned long thingSpeakInterval = 20000;
 
 Adafruit_PN532 nfc(PN532_IRQ, PN532_RESET);
 
@@ -120,6 +125,8 @@ void setup() {
 
     server.begin();
     Serial.println("HTTP server started");
+
+    ThingSpeak.begin(client);
 }
 
 void loop() {
@@ -217,4 +224,33 @@ void loop() {
     }
 
     display.display();
+
+    // ThingSpeak upload
+    if (WiFi.status() == WL_CONNECTED &&
+        millis() - lastThingSpeakUpdate >= thingSpeakInterval) {
+
+        lastThingSpeakUpdate = millis();
+
+        int statusValue = 0;
+
+        if (soundStatus == "Moderate") {
+            statusValue = 1;
+        }
+        else if (soundStatus == "High") {
+            statusValue = 2;
+        }
+
+        ThingSpeak.setField(1, soundRange);
+        ThingSpeak.setField(2, statusValue);
+
+        int response = ThingSpeak.writeFields(channelID, writeAPIKey);
+
+        if (response == 200) {
+            Serial.println("ThingSpeak upload successful!");
+        }
+        else {
+            Serial.print("ThingSpeak error: ");
+            Serial.println(response);
+        }
+    }
 }
